@@ -1,0 +1,17 @@
+# Build products
+build/
+DerivedData/
+*.dmg
+*.zip
+*.sha256
+
+# Local test artifacts (may contain WireGuard private keys)
+test/
+bin/
+
+# macOS
+.DS_Store
+
+# Local editor/tooling
+.opencode/
+*.xcuserstate
