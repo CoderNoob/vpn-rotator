@@ -4,7 +4,7 @@
   <p><strong>A native macOS WireGuard VPN that routes your whole Mac through a new exit IP and a never-reused local UDP port on every Connect.</strong></p>
   <p>
     <a href="https://github.com/CoderNoob/vpn-rotator/releases/latest"><img alt="Download for macOS 12+ Intel" src="https://img.shields.io/badge/Download-macOS%2012%2B%20%C2%B7%20Intel-2f6bff?style=for-the-badge&logo=apple&logoColor=white"></a>
-    <img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-6f7cff?style=for-the-badge">
+    <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-6f7cff?style=for-the-badge">
     <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-22c55e?style=for-the-badge">
   </p>
 </div>
@@ -45,7 +45,7 @@ It ships with a free Cloudflare WARP profile so it works immediately, and you ca
 - **Clean disconnect** — tears down the tunnel, removes the pf anchor, restores the previous DNS servers and re-checks your real IP and location.
 - **Crash-safe** — on launch or quit, any leftover tunnel, kill-switch rules, DNS override or session is cleaned up.
 - **Multiple profiles** — add any number of WireGuard `.conf` files (Mullvad, Proton VPN, NordVPN, self-hosted, …) and the app rotates through them.
-- **Built-in GitHub updater** — the app checks for newer releases, verifies the download, installs it with one administrator authorization and relaunches.
+- **Built-in GitHub updater** — the app checks for newer releases, shows a styled update prompt with release notes, tracks download and install progress, verifies the download, installs it with one administrator authorization and relaunches.
 - **Native SwiftUI** — no Electron, no Xcode project required; builds with the system Swift toolchain.
 - **Intel build** — `x86_64`, minimum macOS 12 (Monterey), distributed as a `.dmg`.
 
@@ -106,7 +106,8 @@ Sources/
   VPNRotatorApp.swift    App entry, menu commands, termination cleanup
   VPNManager.swift       Connection/session state, rotation, IP verification
   HelperBridge.swift     Runs the privileged helper (sudo -n / osascript admin prompt)
-  UpdateManager.swift    GitHub Release checks, prompt, download, checksum, install
+  UpdateManager.swift    GitHub Release checks, download, checksum, install
+  UpdateUI.swift         Styled update prompt, progress and result dialogs
   ConfigParser.swift     WireGuard .conf parser, tunnel staging, fresh port selection
   IPLookup.swift         Live public IP / geolocation lookup
   Models.swift           State and config models

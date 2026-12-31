@@ -78,6 +78,88 @@ private struct UpdateProcessResult {
     let output: String
 }
 
+private final class ReleaseDownloadDelegate: NSObject, URLSessionDownloadDelegate {
+    private let destination: URL
+    private let onProgress: (Double?) -> Void
+    private var continuation: CheckedContinuation<URL, Error>?
+    private var session: URLSession?
+    private var moveError: Error?
+
+    init(destination: URL, onProgress: @escaping (Double?) -> Void) {
+        self.destination = destination
+        self.onProgress = onProgress
+    }
+
+    func download(_ request: URLRequest) async throws -> URL {
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 300
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: OperationQueue.main)
+        self.session = session
+        return try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            let task = session.downloadTask(with: request)
+            task.resume()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard totalBytesExpectedToWrite > 0 else {
+            onProgress(nil)
+            return
+        }
+        let fraction = min(1, max(0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+        onProgress(fraction)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: destination.path) {
+                try fm.removeItem(at: destination)
+            }
+            try fm.moveItem(at: location, to: destination)
+        } catch {
+            moveError = error
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let continuation = self.continuation
+        self.continuation = nil
+        session.finishTasksAndInvalidate()
+        self.session = nil
+        guard let continuation = continuation else { return }
+
+        if let error = error {
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+                continuation.resume(throwing: UpdateError.downloadFailed("The update download was canceled."))
+            } else {
+                continuation.resume(throwing: UpdateError.downloadFailed(error.localizedDescription))
+            }
+            return
+        }
+        if let http = task.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            continuation.resume(throwing: UpdateError.downloadFailed("The update download failed (HTTP \(http.statusCode))."))
+            return
+        }
+        if let moveError = moveError {
+            continuation.resume(throwing: UpdateError.downloadFailed("Could not save the downloaded update: \(moveError.localizedDescription)"))
+            return
+        }
+        continuation.resume(returning: destination)
+    }
+}
+
 private func runUpdateProcess(_ path: String, _ args: [String], timeout: TimeInterval) -> UpdateProcessResult {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: path)
@@ -177,10 +259,6 @@ final class UpdateManager: ObservableObject {
         static let remindAfter = "vpnrotator.update.remindAfter"
     }
 
-    private enum Choice {
-        case yes, no, later
-    }
-
     // MARK: - Configuration
 
     static var currentVersion: String {
@@ -255,9 +333,10 @@ final class UpdateManager: ObservableObject {
         guard !isBusy else { return }
         guard let slug = Self.repositorySlug else {
             if userInitiated {
-                presentAlert(
+                presentMessage(
                     title: "Updates Not Configured",
-                    message: "Set VPNUpdateRepository in Info.plist to your GitHub owner/repo, then publish a release with VPNRotator.zip attached."
+                    message: "Set VPNUpdateRepository in Info.plist to your GitHub owner/repo, then publish a release with VPNRotator.zip attached.",
+                    style: .warning
                 )
             }
             return
@@ -278,9 +357,10 @@ final class UpdateManager: ObservableObject {
             let current = Self.currentVersion
             guard Self.compareVersions(release.version, current) == .orderedDescending else {
                 if userInitiated {
-                    presentAlert(
+                    presentMessage(
                         title: "You're Up to Date",
-                        message: "VPN Rotator \(current) is the latest version."
+                        message: "VPN Rotator \(current) is the latest version.",
+                        style: .success
                     )
                 }
                 return
@@ -303,7 +383,7 @@ final class UpdateManager: ObservableObject {
             }
         } catch {
             if userInitiated {
-                presentAlert(title: "Update Check Failed", message: error.localizedDescription)
+                presentMessage(title: "Update Check Failed", message: error.localizedDescription, style: .error)
             }
         }
     }
@@ -363,62 +443,38 @@ final class UpdateManager: ObservableObject {
 
     // MARK: - Prompt
 
-    private func promptForUpdate(_ release: UpdateRelease, current: String) -> Choice {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "A New Update Is Available"
-        var info = "Download?"
-        info += "\n\nVPN Rotator \(release.version) is available — you have \(current)."
-        let notes = release.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !notes.isEmpty {
-            let trimmed = notes.count > 700 ? String(notes.prefix(700)) + "…" : notes
-            info += "\n\n\(trimmed)"
-        }
-        alert.informativeText = info
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "Yes")
-        alert.addButton(withTitle: "No")
-        alert.addButton(withTitle: "Later")
-
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            return .yes
-        case .alertSecondButtonReturn:
-            return .no
-        default:
-            return .later
-        }
+    private func promptForUpdate(_ release: UpdateRelease, current: String) -> UpdatePromptChoice {
+        UpdateDialogPresenter.shared.prompt(release: release, current: current)
     }
 
     // MARK: - Download + install
 
     private func downloadAndInstall(_ release: UpdateRelease) async {
         isBusy = true
-        activityText = "Downloading VPN Rotator \(release.version)…"
+        let current = Self.currentVersion
+        let progress = UpdateDialogPresenter.shared.showProgress(release: release, current: current)
         let fm = FileManager.default
         let workDir = fm.temporaryDirectory.appendingPathComponent("vpnrotator-update-\(UUID().uuidString)", isDirectory: true)
 
         do {
             try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
 
-            // 1. Download the latest release archive from GitHub.
-            let config = URLSessionConfiguration.ephemeral
-            config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            config.urlCache = nil
-            config.timeoutIntervalForRequest = 60
-            config.timeoutIntervalForResource = 300
-            config.httpAdditionalHeaders = ["User-Agent": "VPNRotator/\(Self.currentVersion)"]
-            let session = URLSession(configuration: config)
-            let (temporaryURL, response) = try await session.download(from: release.zipURL)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                throw UpdateError.downloadFailed("The update download failed (HTTP \(code)).")
-            }
+            // 1. Download the latest release archive from GitHub, reporting progress.
             let zipURL = workDir.appendingPathComponent("update.zip")
-            try fm.moveItem(at: temporaryURL, to: zipURL)
+            progress.fraction = nil
+            progress.stage = "Downloading VPN Rotator \(release.version)…"
+            progress.detail = "Fetching \(release.zipName) from GitHub Releases."
+            activityText = "Downloading VPN Rotator \(release.version)…"
+
+            try await downloadFile(from: release.zipURL, to: zipURL) { fraction in
+                progress.fraction = fraction
+            }
 
             // 2. Optional SHA-256 verification when the release ships a .sha256 file.
             if let checksumURL = release.checksumURL {
+                progress.fraction = nil
+                progress.stage = "Verifying the download…"
+                progress.detail = "Checking the update's SHA-256 checksum."
                 activityText = "Verifying the update…"
                 if let checksumText = try? await fetchText(checksumURL),
                    let expected = firstSHA256Digest(in: checksumText) {
@@ -430,6 +486,9 @@ final class UpdateManager: ObservableObject {
             }
 
             // 3. Unpack and validate that this really is a newer VPN Rotator.
+            progress.fraction = nil
+            progress.stage = "Preparing the update…"
+            progress.detail = "Unpacking and validating VPN Rotator \(release.version)."
             activityText = "Preparing the update…"
             let extractDir = workDir.appendingPathComponent("extracted", isDirectory: true)
             try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
@@ -450,11 +509,18 @@ final class UpdateManager: ObservableObject {
             let destination = Self.installDestination()
 
             // 4. Tear down any active VPN session before the app is replaced/quit.
+            progress.fraction = nil
+            progress.stage = "Preparing to install…"
+            progress.detail = "Closing any active VPN session before replacing the app."
+            activityText = "Preparing to install…"
             _ = await Task.detached(priority: .userInitiated) {
                 HelperBridge.disconnectOnTerminationIfNeeded()
             }.value
 
             // 5. Ask for administrator authorization and replace the old app.
+            progress.fraction = nil
+            progress.stage = "Waiting for administrator authorization…"
+            progress.detail = "Enter your Mac password in the system dialog to replace VPN Rotator \(current) with \(release.version)."
             activityText = "Waiting for administrator authorization…"
             let script = Self.installShellScript(
                 newApp: newApp,
@@ -463,10 +529,7 @@ final class UpdateManager: ObservableObject {
                 uid: getuid(),
                 gid: getgid()
             )
-            let appleScript = "do shell script \"\(appleScriptQuoted(script))\" with prompt \"VPN Rotator needs administrator access to replace the old app with version \(release.version).\" with administrator privileges"
-            let result = await Task.detached(priority: .userInitiated) {
-                runUpdateProcess("/usr/bin/osascript", ["-e", appleScript], timeout: 300)
-            }.value
+            let result = await runInstall(script: script, release: release)
             guard result.status == 0 else {
                 let lower = result.output.lowercased()
                 if lower.contains("cancel") || lower.contains("-128") || lower.contains("user canceled") {
@@ -477,20 +540,38 @@ final class UpdateManager: ObservableObject {
             }
 
             // 6. Relaunch the freshly installed app after this process exits.
+            progress.fraction = 1
+            progress.stage = "Update installed. Relaunching…"
+            progress.detail = "VPN Rotator \(release.version) will reopen in a moment."
             activityText = "Update installed. Relaunching…"
             Self.scheduleRelaunch(appPath: destination.path)
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            try? await Task.sleep(nanoseconds: 600_000_000)
             NSApp.terminate(nil)
         } catch {
             isBusy = false
             activityText = nil
+            UpdateDialogPresenter.shared.dismissProgress()
             try? fm.removeItem(at: workDir)
             if case UpdateError.authorizationCancelled = error {
-                presentAlert(title: "Update Canceled", message: error.localizedDescription)
+                presentMessage(title: "Update Canceled", message: error.localizedDescription, style: .info)
             } else {
-                presentAlert(title: "Update Failed", message: error.localizedDescription)
+                presentMessage(title: "Update Failed", message: error.localizedDescription, style: .error)
             }
         }
+    }
+
+    private func runInstall(script: String, release: UpdateRelease) async -> UpdateProcessResult {
+        let appleScript = "do shell script \"\(appleScriptQuoted(script))\" with prompt \"VPN Rotator needs administrator access to replace the old app with version \(release.version).\" with administrator privileges"
+        return await Task.detached(priority: .userInitiated) {
+            runUpdateProcess("/usr/bin/osascript", ["-e", appleScript], timeout: 300)
+        }.value
+    }
+
+    private func downloadFile(from url: URL, to destination: URL, onProgress: @escaping (Double?) -> Void) async throws {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 60)
+        request.setValue("VPNRotator/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+        let delegate = ReleaseDownloadDelegate(destination: destination, onProgress: onProgress)
+        _ = try await delegate.download(request)
     }
 
     private func fetchText(_ url: URL) async throws -> String {
@@ -547,16 +628,16 @@ final class UpdateManager: ObservableObject {
             "if [ -e \"$BACKUP\" ]; then /bin/rm -rf \"$BACKUP\"; fi",
             "if [ -e \"$OLD\" ]; then /bin/mv \"$OLD\" \"$BACKUP\"; fi",
             "if /usr/bin/ditto \"$NEW\" \"$OLD\"; then",
-            "/usr/bin/xattr -dr com.apple.quarantine \"$OLD\" >/dev/null 2>&1 || true;",
-            "/usr/sbin/chown -R \(uid):\(gid) \"$OLD\" >/dev/null 2>&1 || true;",
-            "/bin/rm -rf \"$BACKUP\";",
-            "/bin/rm -rf \"$WORK\";",
+            "  /usr/bin/xattr -dr com.apple.quarantine \"$OLD\" >/dev/null 2>&1 || true",
+            "  /usr/sbin/chown -R \(uid):\(gid) \"$OLD\" >/dev/null 2>&1 || true",
+            "  /bin/rm -rf \"$BACKUP\"",
+            "  /bin/rm -rf \"$WORK\"",
             "else",
-            "/bin/rm -rf \"$OLD\";",
-            "if [ -e \"$BACKUP\" ]; then /bin/mv \"$BACKUP\" \"$OLD\"; fi;",
-            "exit 1;",
+            "  /bin/rm -rf \"$OLD\"",
+            "  if [ -e \"$BACKUP\" ]; then /bin/mv \"$BACKUP\" \"$OLD\"; fi",
+            "  exit 1",
             "fi"
-        ].joined(separator: "; ")
+        ].joined(separator: "\n")
     }
 
     private static func scheduleRelaunch(appPath: String) {
@@ -576,22 +657,12 @@ final class UpdateManager: ObservableObject {
     }
 
     private static func presentAlertFallback(title: String, message: String) {
-        DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.messageText = title
-            alert.informativeText = message
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
+        Task { @MainActor in
+            UpdateDialogPresenter.shared.showMessage(title: title, message: message, style: .info)
         }
     }
 
-    private func presentAlert(title: String, message: String) {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+    private func presentMessage(title: String, message: String, style: UpdateMessageStyle) {
+        UpdateDialogPresenter.shared.showMessage(title: title, message: message, style: style)
     }
 }
