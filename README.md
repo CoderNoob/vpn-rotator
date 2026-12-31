@@ -9,7 +9,7 @@
   </p>
 </div>
 
-VPN Rotator is a SwiftUI menu-free Mac app that wraps WireGuard with a strict pf kill switch. Press **Connect** and it picks an unused server profile, reserves a brand-new random local UDP port, brings up a full-device tunnel, verifies the exit IP actually changed to an IP you have never used before, and only then reports **Connected & protected**. Press **Disconnect** and it restores your original IP, DNS and network state.
+VPN Rotator is a native SwiftUI macOS app that wraps WireGuard with a strict `pf` kill switch. Press **Connect** and it picks an unused server profile, reserves a brand-new random local UDP port, brings up a full-device tunnel, verifies the exit IP actually changed to an IP you have never used before, and only then reports **Connected & protected**. Press **Disconnect** and it restores your original IP, DNS and network state.
 
 It ships with a free Cloudflare WARP profile so it works immediately, and you can add any WireGuard `.conf` files you like for more exit locations.
 
@@ -19,17 +19,20 @@ It ships with a free Cloudflare WARP profile so it works immediately, and you ca
 
 | Off — ready to connect | On — connected & protected |
 | :---: | :---: |
-| <img src="docs/screenshots/02-connect-button.png" alt="Blue Connect button" width="380"> | <img src="docs/screenshots/03-connected.png" alt="Red Disconnect button with green connected ring" width="380"> |
-| **Off — main window** | **On — new VPN exit** |
-| <img src="docs/screenshots/01-main-window.png" alt="VPN Rotator main window while disconnected" width="380"> | <img src="docs/screenshots/04-vpn-connection.png" alt="VPN CONNECTION card showing the VPN exit IP and location" width="380"> |
+| <img src="docs/screenshots/off-connect.png" alt="Blue Connect button" width="400"> | <img src="docs/screenshots/on-connected.png" alt="Red Disconnect button with green connected ring" width="400"> |
 
-### Working — live session details
+<p align="center">
+  <img src="docs/screenshots/off-main-window.png" alt="VPN Rotator main window while disconnected" width="380">
+</p>
+<p align="center"><sub><b>Off — main window.</b> Your real connection is shown under <i>This Mac</i> (blurred here for privacy) while <i>VPN Connection</i> waits for a Connect.</sub></p>
 
-<img src="docs/screenshots/05-server-details.png" alt="Server, endpoint, local UDP port and session timer details" width="640">
+| On — new VPN exit | Working — live session details |
+| :---: | :---: |
+| <img src="docs/screenshots/on-vpn-connection.png" alt="VPN Connection card showing the verified exit IP, location and provider" width="400"> | <img src="docs/screenshots/on-session-details.png" alt="Server, endpoint, local UDP port and session timer details" width="400"> |
 
-- **Off** — your real connection is shown under *This Mac* (home IP, city and ISP are blurred in the screenshot above for privacy) while *VPN Connection* waits for you to connect.
+- **Off** — the ring is blue, the kill switch is off, and the app shows your real connection next to the waiting VPN card.
 - **On** — the ring turns green, the button becomes **Disconnect**, and the *VPN Connection* card shows the verified exit IP, location and provider.
-- **Working** — while a tunnel is being established the button shows a spinner and `WORKING`; once connected the details card shows the active server, endpoint, the fresh local UDP port marked **never reused**, and a live session timer.
+- **Working** — while a tunnel is being established the button shows a spinner and `WORKING`; once connected, the details card shows the active server, endpoint, the fresh local UDP port marked **never reused**, and a live session timer.
 
 ---
 
@@ -42,7 +45,7 @@ It ships with a free Cloudflare WARP profile so it works immediately, and you ca
 - **Clean disconnect** — tears down the tunnel, removes the pf anchor, restores the previous DNS servers and re-checks your real IP and location.
 - **Crash-safe** — on launch or quit, any leftover tunnel, kill-switch rules, DNS override or session is cleaned up.
 - **Multiple profiles** — add any number of WireGuard `.conf` files (Mullvad, Proton VPN, NordVPN, self-hosted, …) and the app rotates through them.
-- **Built-in GitHub updater** — every installed app checks for a newer GitHub Release and offers to download, verify, install and relaunch it with one administrator authorization.
+- **Built-in GitHub updater** — the app checks for newer releases, verifies the download, installs it with one administrator authorization and relaunches.
 - **Native SwiftUI** — no Electron, no Xcode project required; builds with the system Swift toolchain.
 - **Intel build** — `x86_64`, minimum macOS 12 (Monterey), distributed as a `.dmg`.
 
@@ -72,8 +75,6 @@ It ships with a free Cloudflare WARP profile so it works immediately, and you ca
 
 > **First launch:** releases are ad-hoc signed (not notarized), so macOS may say it cannot verify the app. Right-click **VPN Rotator** in Applications and choose **Open**, or allow it under **System Settings → Privacy & Security → Open Anyway**.
 
-The release also includes `VPNRotator.zip`, `VPNRotator-<version>.dmg.sha256` and `VPNRotator.zip.sha256` (used by the in-app updater for verification).
-
 ---
 
 ## Usage
@@ -81,48 +82,9 @@ The release also includes `VPNRotator.zip`, `VPNRotator-<version>.dmg.sha256` an
 1. **Connect** — verifies your real connection, picks the next unused server profile, picks a never-used local UDP port, enables the kill switch, opens the tunnel and checks that the exit IP is new.
 2. **Disconnect** — closes the tunnel, turns off the kill switch, restores DNS and confirms your original IP/location.
 3. **Add Configs…** — import one or more WireGuard `.conf` files for additional locations. **Configs Folder** opens `~/.vpnrotator/configs/` where the bundled free `warp.conf` lives.
-4. **Updates** / **VPN Rotator → Check for Updates…** — check GitHub for a newer release immediately.
+4. **Updates** / **VPN Rotator → Check for Updates…** — check GitHub for a newer release.
 
 The first launch copies the bundled free Cloudflare WARP profile to `~/.vpnrotator/configs/warp.conf`. Add your own `.conf` files to get country/city diversity; the app rotates through configs and never reuses an exit IP history entry.
-
----
-
-## Automatic updates
-
-Each installed copy checks the repository's latest GitHub Release shortly after launch and every 6 hours. When a newer version is published, every app shows the same prompt:
-
-> **A New Update Is Available**
-> **Download?**
-> **Yes** · **No** · **Later**
-
-- **Yes** — downloads `VPNRotator.zip` from the latest GitHub Release, verifies its SHA-256 checksum (when `VPNRotator.zip.sha256` is attached), validates the new bundle and code signature, safely disconnects any active VPN, asks for administrator authorization, replaces the old app in place, and relaunches the new version.
-- **No** — skips that version for automatic prompts.
-- **Later** — asks again after 24 hours (or immediately if you check manually from the app menu).
-
-If the update fails, the old app is rolled back/left untouched and a message explains why. The download and replacement are performed by the app; the old version is moved aside only after the new copy succeeds.
-
-### Requesting an update for everybody
-
-You publish an update by creating a new GitHub Release with a higher version. The included script does everything (version bump, Intel build, `.dmg`, updater `.zip`, checksums, commit, tag, push and GitHub Release):
-
-```bash
-scripts/release.sh 1.1.0 "What's new in 1.1.0"
-```
-
-Requirements: `gh auth login` once, and the folder is a clone/push target of the GitHub repo (`origin`).
-
-The release asset names are important:
-
-| Asset | Purpose |
-| --- | --- |
-| `VPNRotator.zip` | Downloaded and installed by the in-app updater |
-| `VPNRotator.zip.sha256` | Optional SHA-256 checksum verified by the updater |
-| `VPNRotator-<version>.dmg` | Drag-and-drop installer for people downloading manually |
-| `VPNRotator-<version>.dmg.sha256` | Checksum for the DMG |
-
-Apps with a lower `CFBundleShortVersionString` than the release tag (`v1.1.0` → `1.1.0`) will show the update prompt. `VPNUpdateRepository` in `Resources/Info.plist` points the updater at `CoderNoob/vpn-rotator`.
-
-For manual publishing without the script: bump `CFBundleShortVersionString` in `Resources/Info.plist`, run `./build.sh`, create `VPNRotator.zip` with `ditto -c -k --keepParent build/VPNRotator.app build/VPNRotator.zip`, then create a GitHub Release tagged `v<version>` with the assets above.
 
 ---
 
@@ -135,9 +97,7 @@ cd vpn-rotator
 open build/VPNRotator.app
 ```
 
-`build.sh` compiles all Swift sources with `swiftc` for `x86_64-apple-macos12.0`, assembles `build/VPNRotator.app`, copies the helper scripts, icon and default WARP config, and ad-hoc signs the bundle.
-
-To prepare a `.dmg` and updater zip without publishing a release, run the build steps from `scripts/release.sh` manually or run `scripts/release.sh` against your own repo.
+`build.sh` compiles all Swift sources with `swiftc` for `x86_64-apple-macos12.0`, assembles `build/VPNRotator.app`, copies the helper script, icon and default WARP config, and ad-hoc signs the bundle.
 
 ### Project layout
 
@@ -157,8 +117,6 @@ Resources/
   warp-default.conf      Bundled free Cloudflare WARP WireGuard profile
   AppIcon.icns/.png      App icon
   make_icon.py           Procedural icon generator (Pillow)
-scripts/
-  release.sh             Build Intel DMG + updater ZIP and publish GitHub Release
 docs/screenshots/        README screenshots
 ```
 
@@ -179,7 +137,7 @@ Public IP lookups use `ipwho.is`, `ipinfo.io` and `api.ipify.org`. Update checks
 
 - WireGuard configs and state live locally under `~/.vpnrotator/` with `0700`/`0600` permissions.
 - The bundled `warp-default.conf` is a free Cloudflare WARP profile generated with `wgcf`; add your own profile if you prefer a different provider.
-- The main-window screenshot in this README has your home IP, city, state and ISP blurred; the VPN exit IP/location card is shown unedited.
+- The main-window screenshot has the real-connection details blurred for privacy; the VPN exit IP and location card is shown unedited.
 
 ---
 
@@ -187,7 +145,6 @@ Public IP lookups use `ipwho.is`, `ipinfo.io` and `api.ipify.org`. Update checks
 
 - **"No usable WireGuard configs"** — make sure `~/.vpnrotator/configs/` contains at least `warp.conf`, or add a `.conf` from your VPN provider with **Add Configs…**.
 - **Connect prompts for a password** — expected when `wireguard-tools`/the helper need root. Passwordless `sudo` is used automatically if configured.
-- **Updates not configured** — check `VPNUpdateRepository` in `Resources/Info.plist` and that the GitHub repo has a published (non-draft, non-prerelease) Release with `VPNRotator.zip` attached.
 - **Kill switch left on after an unclean exit** — relaunch the app; it detects leftover state and runs the helper `down` path. You can also run `sudo /bin/bash /path/to/VPNRotator.app/Contents/Resources/vpn-helper.sh down`.
 
 ---
