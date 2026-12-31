@@ -52,13 +52,19 @@ fi
 echo "==> Releasing VPN Rotator $VERSION to $REPO"
 
 # Stamp the version into Info.plist and point the updater at this repository.
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" Resources/Info.plist
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" Resources/Info.plist
-if ! /usr/libexec/PlistBuddy -c "Print :VPNUpdateRepository" Resources/Info.plist >/dev/null 2>&1; then
-    /usr/libexec/PlistBuddy -c "Add :VPNUpdateRepository string $REPO" Resources/Info.plist
-else
-    /usr/libexec/PlistBuddy -c "Set :VPNUpdateRepository $REPO" Resources/Info.plist
-fi
+set_plist() {
+    local key="$1" value="$2"
+    if /usr/libexec/PlistBuddy -c "Print :$key" Resources/Info.plist >/dev/null 2>&1; then
+        if [ "$(/usr/libexec/PlistBuddy -c "Print :$key" Resources/Info.plist)" != "$value" ]; then
+            /usr/libexec/PlistBuddy -c "Set :$key $value" Resources/Info.plist
+        fi
+    else
+        /usr/libexec/PlistBuddy -c "Add :$key string $value" Resources/Info.plist
+    fi
+}
+set_plist CFBundleShortVersionString "$VERSION"
+set_plist CFBundleVersion "$VERSION"
+set_plist VPNUpdateRepository "$REPO"
 
 # Build the Intel x86_64 / macOS 12+ app bundle.
 ./build.sh
