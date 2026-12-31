@@ -70,6 +70,8 @@ It ships with a free Cloudflare WARP profile so it works immediately, and you ca
 3. Open the DMG and drag **VPN Rotator** into **Applications**.
 4. Launch it. On first Connect, macOS asks for an administrator password so the helper can configure WireGuard, the kill switch and DNS.
 
+> **First launch:** releases are ad-hoc signed (not notarized), so macOS may say it cannot verify the app. Right-click **VPN Rotator** in Applications and choose **Open**, or allow it under **System Settings → Privacy & Security → Open Anyway**.
+
 The release also includes `VPNRotator.zip`, `VPNRotator-<version>.dmg.sha256` and `VPNRotator.zip.sha256` (used by the in-app updater for verification).
 
 ---
